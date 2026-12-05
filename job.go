@@ -45,6 +45,9 @@ type InnerJob struct {
 	Name  string `json:"name"`
 	Url   string `json:"url"`
 	Color string `json:"color"`
+	// FullName is the path of the job from the Jenkins root, e.g. "folder/subfolder/job".
+	// It is only populated by Jenkins.GetAllJobNamesRecursive.
+	FullName string `json:"-"`
 }
 
 // ParameterDefinition represents a build parameter definition for a parameterized job.
@@ -229,7 +232,7 @@ func (j *Job) GetBuildsFields(ctx context.Context, fields []string, custom inter
 	return nil
 }
 
-// Returns All Builds with Number and URL
+// GetAllBuildIds returns all builds with number and URL.
 func (j *Job) GetAllBuildIds(ctx context.Context) ([]JobBuild, error) {
 	var buildsResp struct {
 		Builds []JobBuild `json:"allBuilds"`
