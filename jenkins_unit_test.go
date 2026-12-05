@@ -134,6 +134,7 @@ func TestJenkins_Init_InvalidCredentials(t *testing.T) {
 
 	result, err := jenkins.Init(context.Background())
 	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "status code 401")
 	assert.Nil(t, result)
 }
 
@@ -630,4 +631,62 @@ func TestJenkins_InstallPlugin_RequestError(t *testing.T) {
 	err := jenkins.InstallPlugin(context.Background(), "git", "5.0")
 
 	assert.ErrorIs(t, err, assert.AnError)
+}
+
+func queueItemRequester(status int, item taskResponse) *MockRequester {
+	return &MockRequester{
+		GetJSONFunc: func(ctx context.Context, endpoint string, response interface{}, query map[string]string) (*http.Response, error) {
+			if t, ok := response.(*taskResponse); ok {
+				*t = item
+			}
+			return &http.Response{StatusCode: status}, nil
+		},
+	}
+}
+
+func TestJenkins_GetQueueItem_NotFound(t *testing.T) {
+	jenkins := &Jenkins{Requester: queueItemRequester(http.StatusNotFound, taskResponse{})}
+
+	task, err := jenkins.GetQueueItem(context.Background(), 42)
+
+	assert.Nil(t, task)
+	assert.ErrorContains(t, err, "queue item 42 not found")
+}
+
+func TestJenkins_GetBuildFromQueueID_Cancelled(t *testing.T) {
+	jenkins := &Jenkins{Requester: queueItemRequester(http.StatusOK, taskResponse{ID: 42, Cancelled: true})}
+
+	build, err := jenkins.GetBuildFromQueueID(context.Background(), &Job{Jenkins: jenkins}, 42)
+
+	assert.Nil(t, build)
+	assert.ErrorContains(t, err, "cancelled")
+}
+
+func TestJenkins_GetBuildFromQueueID_HonorsContext(t *testing.T) {
+	jenkins := &Jenkins{Requester: queueItemRequester(http.StatusOK, taskResponse{ID: 42})}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	build, err := jenkins.GetBuildFromQueueID(ctx, &Job{Jenkins: jenkins}, 42)
+
+	assert.Nil(t, build)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestJenkins_GetBuildFromQueueID_ItemGoneWhileWaiting(t *testing.T) {
+	calls := 0
+	jenkins := &Jenkins{Requester: &MockRequester{
+		GetJSONFunc: func(ctx context.Context, endpoint string, response interface{}, query map[string]string) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				return &http.Response{StatusCode: http.StatusOK}, nil
+			}
+			return &http.Response{StatusCode: http.StatusNotFound}, nil
+		},
+	}}
+
+	build, err := jenkins.GetBuildFromQueueID(context.Background(), &Job{Jenkins: jenkins}, 42)
+
+	assert.Nil(t, build)
+	assert.ErrorContains(t, err, "no longer available")
 }

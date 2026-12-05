@@ -43,6 +43,7 @@ type taskResponse struct {
 	Actions                    []generalAction `json:"actions"`
 	Blocked                    bool            `json:"blocked"`
 	Buildable                  bool            `json:"buildable"`
+	Cancelled                  bool            `json:"cancelled"`
 	BuildableStartMilliseconds int64           `json:"buildableStartMilliseconds"`
 	ID                         int64           `json:"id"`
 	InQueueSince               int64           `json:"inQueueSince"`
