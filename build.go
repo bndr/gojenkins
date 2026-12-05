@@ -241,7 +241,10 @@ func (b *Build) GetCulprits() []Culprit {
 
 // Stop aborts a running build.
 func (b *Build) Stop(ctx context.Context) (bool, error) {
-	if b.IsRunning(ctx) {
+	if _, err := b.Poll(ctx); err != nil {
+		return false, err
+	}
+	if b.Raw.Building {
 		response, err := b.Jenkins.Requester.Post(ctx, b.Base+"/stop", nil, nil, nil)
 		if err != nil {
 			return false, err
@@ -419,7 +422,10 @@ func (b *Build) GetUpstreamBuild(ctx context.Context) (*Build, error) {
 	}
 	if job != nil {
 		buildNumber, err := b.GetUpstreamBuildNumber(ctx)
-		if err == nil && buildNumber != 0 {
+		if err != nil {
+			return nil, err
+		}
+		if buildNumber != 0 {
 			return job.GetBuild(ctx, buildNumber)
 		}
 	}
@@ -438,7 +444,9 @@ func (b *Build) GetMatrixRuns(ctx context.Context) ([]*Build, error) {
 
 	for i, run := range runs {
 		result[i] = &Build{Jenkins: b.Jenkins, Job: b.Job, Raw: new(BuildResponse), Depth: 1, Base: "/" + r.FindString(run.URL)}
-		_, _ = result[i].Poll(ctx)
+		if _, err := result[i].Poll(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }
@@ -484,7 +492,9 @@ func (b *Build) GetRevision() string {
 			}
 		}
 	case "svn":
-		return strconv.Itoa(b.Raw.ChangeSet.Revisions[0].Revision)
+		if len(b.Raw.ChangeSet.Revisions) > 0 {
+			return strconv.Itoa(b.Raw.ChangeSet.Revisions[0].Revision)
+		}
 	}
 	return ""
 }

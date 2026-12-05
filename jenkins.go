@@ -199,7 +199,12 @@ func (j *Jenkins) DeleteNode(ctx context.Context, name string) (bool, error) {
 // This folder can be nested in other parent folders
 // Example: jenkins.CreateFolder("newFolder", "grandparentFolder", "parentFolder")
 func (j *Jenkins) CreateFolder(ctx context.Context, name string, parents ...string) (*Folder, error) {
-	folderObj := &Folder{Jenkins: j, Raw: new(FolderResponse), Base: "/job/" + strings.Join(append(parents, name), "/job/")}
+	base := ""
+	if len(parents) > 0 {
+		base = "/job/" + strings.Join(parents, "/job/")
+	}
+
+	folderObj := &Folder{Jenkins: j, Raw: new(FolderResponse), Base: base}
 	folder, err := folderObj.Create(ctx, name)
 	if err != nil {
 		return nil, err
@@ -424,7 +429,7 @@ func (j *Jenkins) GetAllBuildIds(ctx context.Context, job string) ([]JobBuild, e
 // Get Only Array of Job Names, Color, URL
 // Does not query each single Job.
 func (j *Jenkins) GetAllJobNames(ctx context.Context) ([]InnerJob, error) {
-	exec := Executor{Raw: new(ExecutorResponse), Jenkins: j}
+	exec := Executor{Raw: new(ExecutorResponse)}
 	_, err := j.Requester.GetJSON(ctx, "/", exec.Raw, nil)
 
 	if err != nil {
@@ -437,7 +442,7 @@ func (j *Jenkins) GetAllJobNames(ctx context.Context) ([]InnerJob, error) {
 // Get All Possible Job Objects.
 // Each job will be queried.
 func (j *Jenkins) GetAllJobs(ctx context.Context) ([]*Job, error) {
-	exec := Executor{Raw: new(ExecutorResponse), Jenkins: j}
+	exec := Executor{Raw: new(ExecutorResponse)}
 	_, err := j.Requester.GetJSON(ctx, "/", exec.Raw, nil)
 
 	if err != nil {
@@ -504,10 +509,13 @@ func (j *Jenkins) GetPlugins(ctx context.Context, depth int) (*Plugins, error) {
 func (j *Jenkins) UninstallPlugin(ctx context.Context, name string) error {
 	url := fmt.Sprintf("/pluginManager/plugin/%s/doUninstall", name)
 	resp, err := j.Requester.Post(ctx, url, strings.NewReader(""), struct{}{}, map[string]string{})
+	if err != nil {
+		return err
+	}
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("invalid status code returned: %d", resp.StatusCode)
 	}
-	return err
+	return nil
 }
 
 // Check if the plugin is installed on the server.
@@ -525,11 +533,14 @@ func (j *Jenkins) HasPlugin(ctx context.Context, name string) (*Plugin, error) {
 func (j *Jenkins) InstallPlugin(ctx context.Context, name string, version string) error {
 	xml := fmt.Sprintf(`<jenkins><install plugin="%s@%s" /></jenkins>`, name, version)
 	resp, err := j.Requester.PostXML(ctx, "/pluginManager/installNecessaryPlugins", xml, j.Raw, map[string]string{})
+	if err != nil {
+		return err
+	}
 
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("invalid status code returned: %d", resp.StatusCode)
 	}
-	return err
+	return nil
 }
 
 // Verify FingerPrint
@@ -564,12 +575,16 @@ func (j *Jenkins) GetAllViews(ctx context.Context) ([]*View, error) {
 	}
 	views := make([]*View, len(j.Raw.Views))
 	for i, v := range j.Raw.Views {
-		views[i], _ = j.GetView(ctx, v.Name)
+		view, err := j.GetView(ctx, v.Name)
+		if err != nil {
+			return nil, err
+		}
+		views[i] = view
 	}
 	return views, nil
 }
 
-func (j *Jenkins) DeleteView(ctx context.Context, name string) (error) {
+func (j *Jenkins) DeleteView(ctx context.Context, name string) error {
 	endpoint := fmt.Sprintf("/view/%s/doDelete", name)
 	r, err := j.Requester.Post(ctx, endpoint, nil, nil, nil)
 
@@ -582,7 +597,6 @@ func (j *Jenkins) DeleteView(ctx context.Context, name string) (error) {
 	}
 	return errors.New(strconv.Itoa(r.StatusCode))
 }
-
 
 // Create View
 // First Parameter - name of the View
@@ -597,7 +611,7 @@ func (j *Jenkins) DeleteView(ctx context.Context, name string) (error) {
 //
 // Example: jenkins.CreateView("newView",gojenkins.LIST_VIEW)
 func (j *Jenkins) CreateView(ctx context.Context, name string, viewType string) (*View, error) {
-	view := &View{Jenkins: j, Raw: new(ViewResponse), Base: "/view/" + name}
+	view := &View{Raw: new(ViewResponse)}
 	endpoint := "/createView"
 	data := map[string]string{
 		"name":   name,

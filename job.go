@@ -53,9 +53,10 @@ type ParameterDefinition struct {
 		Name  string      `json:"name"`
 		Value interface{} `json:"value"`
 	} `json:"defaultParameterValue"`
-	Description string `json:"description"`
-	Name        string `json:"name"`
-	Type        string `json:"type"`
+	Choices     []string `json:"choices"`
+	Description string   `json:"description"`
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
 }
 
 // JobResponse represents the JSON response from the Jenkins API for a job.
@@ -366,7 +367,9 @@ func (j *Job) Create(ctx context.Context, config string, qr ...interface{}) (*Jo
 		return nil, err
 	}
 	if resp.StatusCode == 200 {
-		_, _ = j.Poll(ctx)
+		if _, err := j.Poll(ctx); err != nil {
+			return nil, err
+		}
 		return j, nil
 	}
 	return nil, errors.New(strconv.Itoa(resp.StatusCode))

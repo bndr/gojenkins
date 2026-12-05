@@ -17,12 +17,33 @@ package gojenkins
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestJenkins_GetAllViewsPropagatesViewError(t *testing.T) {
+	viewErr := errors.New("view is no longer accessible")
+	mock := &MockRequester{
+		GetJSONFunc: func(_ context.Context, endpoint string, _ interface{}, _ map[string]string) (*http.Response, error) {
+			if endpoint == "/view/hidden" {
+				return nil, viewErr
+			}
+			return &http.Response{StatusCode: http.StatusOK}, nil
+		},
+	}
+	jenkins := &Jenkins{
+		Requester: mock,
+		Raw:       &ExecutorResponse{Views: []ViewData{{Name: "hidden"}}},
+	}
+
+	views, err := jenkins.GetAllViews(context.Background())
+	assert.ErrorIs(t, err, viewErr)
+	assert.Nil(t, views)
+}
 
 func TestCreateJenkins_ValidURL(t *testing.T) {
 	jenkins := CreateJenkins(nil, "http://jenkins.local")
@@ -591,4 +612,22 @@ func TestJenkins_CreateNode_ExclusiveMode(t *testing.T) {
 func TestJenkins_CreateNode_InvalidMode(t *testing.T) {
 	_, err := createNodeMode(t, map[string]string{"mode": "SOMETIMES"})
 	assert.EqualError(t, err, "node mode not supported: SOMETIMES")
+}
+
+func TestJenkins_UninstallPlugin_RequestError(t *testing.T) {
+	jenkins := newMockJenkins()
+	jenkins.Requester.(*MockRequester).err = assert.AnError
+
+	err := jenkins.UninstallPlugin(context.Background(), "git")
+
+	assert.ErrorIs(t, err, assert.AnError)
+}
+
+func TestJenkins_InstallPlugin_RequestError(t *testing.T) {
+	jenkins := newMockJenkins()
+	jenkins.Requester.(*MockRequester).err = assert.AnError
+
+	err := jenkins.InstallPlugin(context.Background(), "git", "5.0")
+
+	assert.ErrorIs(t, err, assert.AnError)
 }

@@ -16,13 +16,72 @@ package gojenkins
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+type trackedResponseBody struct {
+	io.Reader
+	closed bool
+}
+
+func (body *trackedResponseBody) Close() error {
+	body.closed = true
+	return nil
+}
+
+func TestRequester_GetClosesXErrorResponseBody(t *testing.T) {
+	body := &trackedResponseBody{Reader: strings.NewReader(`{"message":"unavailable"}`)}
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusServiceUnavailable,
+			Header:     http.Header{"X-Error": []string{"Jenkins is restarting"}},
+			Body:       body,
+		}, nil
+	})}
+	requester := &Requester{Base: "http://jenkins.test", Client: client}
+
+	_, err := requester.Get(context.Background(), "/status", nil, nil)
+
+	assert.EqualError(t, err, "Jenkins is restarting")
+	assert.True(t, body.closed)
+}
+
+func TestRequester_PostJSONUsesJSONContentType(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/crumbIssuer/api/json":
+			_, _ = w.Write([]byte(`{}`))
+		case "/endpoint/api/json":
+			assert.Equal(t, http.MethodPost, r.Method)
+			assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			assert.JSONEq(t, `{"enabled":true}`, string(body))
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	requester := &Requester{Base: server.URL, Client: server.Client()}
+	_, err := requester.PostJSON(context.Background(), "/endpoint/", bytes.NewBufferString(`{"enabled":true}`), nil, nil)
+	assert.NoError(t, err)
+}
 
 func TestNewAPIRequest_Basic(t *testing.T) {
 	ar := NewAPIRequest("GET", "/api/json", nil)
@@ -176,6 +235,35 @@ func TestReadJSONResponse_EmptyBody(t *testing.T) {
 	assert.Equal(t, "", result.Name)
 }
 
+func TestPost_NilResponseSkipsJSONDecode(t *testing.T) {
+	var sawStop bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/job/test-job/1/stop":
+			sawStop = true
+			http.Redirect(w, r, "/job/test-job/1/", http.StatusFound)
+		case "/job/test-job/1/":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = w.Write([]byte("<html><body>stopping</body></html>"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	requester := &Requester{
+		Base:   server.URL,
+		Client: server.Client(),
+	}
+
+	resp, err := requester.Post(context.Background(), "/job/test-job/1/stop", nil, nil, nil)
+
+	assert.NoError(t, err)
+	assert.NotNil(t, resp)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.True(t, sawStop)
+}
+
 func TestReadJSONResponse_ComplexStructure(t *testing.T) {
 	requester := &Requester{}
 
@@ -213,6 +301,64 @@ func TestReadJSONResponse_ComplexStructure(t *testing.T) {
 	assert.Equal(t, int64(2), result.LastBuild.Number)
 }
 
+func TestRequester_GetXMLUsesUTF8ContentType(t *testing.T) {
+	var contentType string
+	requester := &Requester{
+		Base: "http://jenkins.example",
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				contentType = req.Header.Get("Content-Type")
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader("<project/>")),
+				}, nil
+			}),
+		},
+	}
+	var result string
+
+	response, err := requester.GetXML(context.Background(), "/job/test/config.xml", &result, nil)
+
+	assert.NoError(t, err)
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "application/xml;charset=utf-8", contentType)
+	assert.Equal(t, "<project/>", result)
+}
+
+func TestRequester_PostXMLUsesUTF8ContentType(t *testing.T) {
+	var contentType string
+	var body string
+	requester := &Requester{
+		Base: "http://jenkins.example",
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if strings.Contains(req.URL.Path, "/crumbIssuer/") {
+					return &http.Response{
+						StatusCode: http.StatusNotFound,
+						Body:       io.NopCloser(strings.NewReader("")),
+					}, nil
+				}
+				contentType = req.Header.Get("Content-Type")
+				requestBody, err := io.ReadAll(req.Body)
+				assert.NoError(t, err)
+				body = string(requestBody)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}),
+		},
+	}
+	xml := "<project><description>Olá</description></project>"
+
+	response, err := requester.PostXML(context.Background(), "/job/test/config.xml", xml, nil, nil)
+
+	assert.NoError(t, err)
+	assert.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "application/xml;charset=utf-8", contentType)
+	assert.Equal(t, xml, body)
+}
+
 func TestRequester_SetClient(t *testing.T) {
 	requester := &Requester{}
 	customClient := &http.Client{}
@@ -237,4 +383,88 @@ func TestRequester_Fields(t *testing.T) {
 	assert.Equal(t, "admin", requester.BasicAuth.Username)
 	assert.Equal(t, "password", requester.BasicAuth.Password)
 	assert.True(t, requester.SslVerify)
+}
+
+func TestRequester_SetCrumbReturnsGetJSONError(t *testing.T) {
+	expected := errors.New("crumb request failed")
+	requester := &Requester{
+		Base: "http://jenkins.example",
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return nil, expected
+			}),
+		},
+	}
+	request := NewAPIRequest("POST", "/job/test/build", nil)
+
+	err := requester.SetCrumb(context.Background(), request)
+
+	assert.ErrorIs(t, err, expected)
+}
+
+func TestRequester_SetCrumbIgnoresNonOKResponse(t *testing.T) {
+	requester := &Requester{
+		Base: "http://jenkins.example",
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusNotFound,
+					Header:     http.Header{"Set-Cookie": []string{"crumb-cookie"}},
+					Body:       io.NopCloser(strings.NewReader("<html>not found</html>")),
+				}, nil
+			}),
+		},
+	}
+	request := NewAPIRequest("POST", "/job/test/build", nil)
+
+	err := requester.SetCrumb(context.Background(), request)
+
+	assert.NoError(t, err)
+	assert.Empty(t, request.Headers.Get("Jenkins-Crumb"))
+	assert.Empty(t, request.Headers.Get("Cookie"))
+}
+
+func TestRequester_SetCrumbReturnsOKDecodeError(t *testing.T) {
+	requester := &Requester{
+		Base: "http://jenkins.example",
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader("<html>invalid crumb</html>")),
+				}, nil
+			}),
+		},
+	}
+	request := NewAPIRequest("POST", "/job/test/build", nil)
+
+	err := requester.SetCrumb(context.Background(), request)
+
+	assert.Error(t, err)
+	assert.Empty(t, request.Headers.Get("Jenkins-Crumb"))
+}
+
+func TestRequester_SetCrumbSetsHeadersOnOKResponse(t *testing.T) {
+	requester := &Requester{
+		Base: "http://jenkins.example",
+		Client: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				assert.Equal(t, "/crumbIssuer/api/json", req.URL.Path)
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Set-Cookie": []string{"crumb-cookie"}},
+					Body: io.NopCloser(strings.NewReader(
+						`{"crumbRequestField":"Jenkins-Crumb","crumb":"abc123"}`,
+					)),
+				}, nil
+			}),
+		},
+	}
+	request := NewAPIRequest("POST", "/job/test/build", nil)
+
+	err := requester.SetCrumb(context.Background(), request)
+
+	assert.NoError(t, err)
+	assert.Equal(t, "abc123", request.Headers.Get("Jenkins-Crumb"))
+	assert.Equal(t, "crumb-cookie", request.Headers.Get("Cookie"))
 }

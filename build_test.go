@@ -16,12 +16,42 @@ package gojenkins
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 )
+
+func TestBuild_GetMatrixRuns_ReturnsRunPollError(t *testing.T) {
+	jenkins := newMockJenkins()
+	wantErr := errors.New("matrix run is unavailable")
+	calls := 0
+	jenkins.Requester.(*MockRequester).GetJSONFunc = func(_ context.Context, _ string, response interface{}, _ map[string]string) (*http.Response, error) {
+		calls++
+		if calls == 1 {
+			response.(*BuildResponse).Runs = append(response.(*BuildResponse).Runs, struct {
+				Number int64
+				URL    string
+			}{URL: "http://jenkins/job/example/axis/42/"})
+			return &http.Response{StatusCode: http.StatusOK}, nil
+		}
+		return nil, wantErr
+	}
+
+	build := &Build{
+		Jenkins: jenkins,
+		Raw:     new(BuildResponse),
+		Base:    "/job/example/42",
+	}
+
+	runs, err := build.GetMatrixRuns(context.Background())
+
+	assert.Nil(t, runs)
+	assert.ErrorIs(t, err, wantErr)
+}
 
 func TestBuild_Info(t *testing.T) {
 	rawResponse := &BuildResponse{
@@ -288,6 +318,39 @@ func TestBuild_Poll_Error(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestBuild_GetUpstreamBuild_PropagatesBuildNumberError(t *testing.T) {
+	jenkins := newMockJenkins()
+	requestCount := 0
+	jenkins.Requester.(*MockRequester).GetJSONFunc = func(ctx context.Context, endpoint string, response interface{}, query map[string]string) (*http.Response, error) {
+		requestCount++
+		switch requestCount {
+		case 1:
+			buildResponse := response.(*BuildResponse)
+			buildResponse.Actions = []generalObj{{
+				Causes: []map[string]interface{}{{"upstreamProject": "parent-job"}},
+			}}
+			return &http.Response{StatusCode: http.StatusOK}, nil
+		case 2:
+			jobResponse := response.(*JobResponse)
+			jobResponse.Name = "parent-job"
+			return &http.Response{StatusCode: http.StatusOK}, nil
+		default:
+			return nil, assert.AnError
+		}
+	}
+	build := &Build{
+		Jenkins: jenkins,
+		Job:     &Job{Jenkins: jenkins, Raw: new(JobResponse), Base: "/job/child-job"},
+		Raw:     new(BuildResponse),
+		Base:    "/job/child-job/15",
+	}
+
+	upstream, err := build.GetUpstreamBuild(context.Background())
+
+	assert.Nil(t, upstream)
+	assert.ErrorIs(t, err, assert.AnError)
+}
+
 func TestBuild_GetArtifacts(t *testing.T) {
 	jenkins := newMockJenkins()
 	build := &Build{
@@ -354,6 +417,15 @@ func TestBuild_GetRevision_Git(t *testing.T) {
 	assert.Equal(t, "abc123def456", build.GetRevision())
 }
 
+func TestBuild_GetRevision_SVNWithoutRevisions(t *testing.T) {
+	build := &Build{Raw: &BuildResponse{}}
+	build.Raw.ChangeSet.Kind = "svn"
+
+	assert.NotPanics(t, func() {
+		assert.Empty(t, build.GetRevision())
+	})
+}
+
 func TestBuild_Stop_AlreadyStopped(t *testing.T) {
 	jenkins := newMockJenkins()
 	jenkins.Requester.(*MockRequester).response = &http.Response{
@@ -394,6 +466,27 @@ func TestBuild_Stop_Running(t *testing.T) {
 	// Verify the correct endpoint was called
 	mock := jenkins.Requester.(*MockRequester)
 	assert.Equal(t, "/job/test-job/1/stop", mock.lastEndpoint)
+}
+
+func TestBuild_Stop_ReturnsPollError(t *testing.T) {
+	jenkins := newMockJenkins()
+	wantErr := errors.New("status request failed")
+	jenkins.Requester.(*MockRequester).GetJSONFunc = func(context.Context, string, interface{}, map[string]string) (*http.Response, error) {
+		return nil, wantErr
+	}
+	postCalled := false
+	jenkins.Requester.(*MockRequester).PostFunc = func(context.Context, string, io.Reader, interface{}, map[string]string) (*http.Response, error) {
+		postCalled = true
+		return nil, nil
+	}
+
+	build := &Build{Jenkins: jenkins, Raw: new(BuildResponse), Base: "/job/test-job/1"}
+
+	stopped, err := build.Stop(context.Background())
+
+	assert.False(t, stopped)
+	assert.ErrorIs(t, err, wantErr)
+	assert.False(t, postCalled)
 }
 
 func TestBuild_GetConsoleOutput_Success(t *testing.T) {

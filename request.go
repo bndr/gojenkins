@@ -66,7 +66,16 @@ type Requester struct {
 // SetCrumb fetches and sets the CSRF crumb token on the request.
 func (r *Requester) SetCrumb(ctx context.Context, ar *APIRequest) error {
 	crumbData := map[string]string{}
-	response, _ := r.GetJSON(ctx, "/crumbIssuer/api/json", &crumbData, nil)
+	response, err := r.GetJSON(ctx, "/crumbIssuer", &crumbData, nil)
+	if err != nil && response == nil {
+		return err
+	}
+	if response == nil {
+		return errors.New("crumb issuer response was nil")
+	}
+	if err != nil && response.StatusCode == 200 {
+		return err
+	}
 
 	if response.StatusCode == 200 && crumbData["crumbRequestField"] != "" {
 		ar.SetHeader(crumbData["crumbRequestField"], crumbData["crumb"])
@@ -82,9 +91,9 @@ func (r *Requester) PostJSON(ctx context.Context, endpoint string, payload io.Re
 	if err := r.SetCrumb(ctx, ar); err != nil {
 		return nil, err
 	}
-	ar.SetHeader("Content-Type", "application/x-www-form-urlencoded")
+	ar.SetHeader("Content-Type", "application/json")
 	ar.Suffix = "api/json"
-	return r.Do(ctx, ar, &responseStruct, querystring)
+	return r.Do(ctx, ar, jsonResponseTarget(responseStruct), querystring)
 }
 
 // Post sends a POST request with form-urlencoded content type.
@@ -95,7 +104,7 @@ func (r *Requester) Post(ctx context.Context, endpoint string, payload io.Reader
 	}
 	ar.SetHeader("Content-Type", "application/x-www-form-urlencoded")
 	ar.Suffix = ""
-	return r.Do(ctx, ar, &responseStruct, querystring)
+	return r.Do(ctx, ar, jsonResponseTarget(responseStruct), querystring)
 }
 
 // PostFiles sends a POST request with file attachments.
@@ -104,7 +113,7 @@ func (r *Requester) PostFiles(ctx context.Context, endpoint string, payload io.R
 	if err := r.SetCrumb(ctx, ar); err != nil {
 		return nil, err
 	}
-	return r.Do(ctx, ar, &responseStruct, querystring, files)
+	return r.Do(ctx, ar, jsonResponseTarget(responseStruct), querystring, files)
 }
 
 // PostXML sends a POST request with XML content.
@@ -116,7 +125,7 @@ func (r *Requester) PostXML(ctx context.Context, endpoint string, xml string, re
 	}
 	ar.SetHeader("Content-Type", "application/xml;charset=utf-8")
 	ar.Suffix = ""
-	return r.Do(ctx, ar, &responseStruct, querystring)
+	return r.Do(ctx, ar, jsonResponseTarget(responseStruct), querystring)
 }
 
 // GetJSON sends a GET request and expects a JSON response.
@@ -124,13 +133,20 @@ func (r *Requester) GetJSON(ctx context.Context, endpoint string, responseStruct
 	ar := NewAPIRequest("GET", endpoint, nil)
 	ar.SetHeader("Content-Type", "application/json")
 	ar.Suffix = "api/json"
-	return r.Do(ctx, ar, &responseStruct, query)
+	return r.Do(ctx, ar, jsonResponseTarget(responseStruct), query)
+}
+
+func jsonResponseTarget(responseStruct interface{}) interface{} {
+	if responseStruct == nil {
+		return nil
+	}
+	return &responseStruct
 }
 
 // GetXML sends a GET request and expects an XML response.
 func (r *Requester) GetXML(ctx context.Context, endpoint string, responseStruct interface{}, query map[string]string) (*http.Response, error) {
 	ar := NewAPIRequest("GET", endpoint, nil)
-	ar.SetHeader("Content-Type", "application/xml")
+	ar.SetHeader("Content-Type", "application/xml;charset=utf-8")
 	ar.Suffix = ""
 	return r.Do(ctx, ar, responseStruct, query)
 }
@@ -248,6 +264,7 @@ func (r *Requester) Do(ctx context.Context, ar *APIRequest, responseStruct inter
 		}
 		errorText := response.Header.Get("X-Error")
 		if errorText != "" {
+			_ = response.Body.Close()
 			return nil, errors.New(errorText)
 		}
 		switch responseStruct.(type) {
@@ -282,6 +299,9 @@ func (r *Requester) ReadRawResponse(response *http.Response, responseStruct inte
 func (r *Requester) ReadJSONResponse(response *http.Response, responseStruct interface{}) (*http.Response, error) {
 	defer func() { _ = response.Body.Close() }()
 
+	if responseStruct == nil {
+		return response, nil
+	}
 	if err := json.NewDecoder(response.Body).Decode(responseStruct); err != nil && err != io.EOF {
 		return response, err
 	}
