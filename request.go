@@ -267,15 +267,27 @@ func (r *Requester) Do(ctx context.Context, ar *APIRequest, responseStruct inter
 			_ = response.Body.Close()
 			return nil, errors.New(errorText)
 		}
-		switch responseStruct.(type) {
+		switch w := responseStruct.(type) {
 		case *string:
 			return r.ReadRawResponse(response, responseStruct)
+		case io.Writer:
+			return r.ReadStreamResponse(response, w)
 		default:
 			return r.ReadJSONResponse(response, responseStruct)
 		}
 
 	}
 
+}
+
+// ReadStreamResponse copies the response body into w without buffering it in memory.
+func (r *Requester) ReadStreamResponse(response *http.Response, w io.Writer) (*http.Response, error) {
+	defer func() { _ = response.Body.Close() }()
+
+	if _, err := io.Copy(w, response.Body); err != nil {
+		return nil, err
+	}
+	return response, nil
 }
 
 // ReadRawResponse reads the response body as a raw string.

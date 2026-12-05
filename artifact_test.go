@@ -2,11 +2,63 @@ package gojenkins
 
 import (
 	"context"
+	"crypto/md5"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
+
+func newArtifactServer(t *testing.T, content string) *Artifact {
+	t.Helper()
+	hash := fmt.Sprintf("%x", md5.Sum([]byte(content)))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/fingerprint/"):
+			fmt.Fprintf(w, `{"hash":%q,"fileName":"app.jar"}`, hash)
+		case r.URL.Path == "/artifact/app.jar/":
+			fmt.Fprint(w, content)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	jenkins := &Jenkins{Server: server.URL, Requester: &Requester{Base: server.URL, Client: server.Client()}}
+	return &Artifact{Jenkins: jenkins, FileName: "app.jar", Path: "/artifact/app.jar"}
+}
+
+func TestArtifactSaveStreamsToDisk(t *testing.T) {
+	artifact := newArtifactServer(t, "artifact-bytes")
+	dir := t.TempDir()
+
+	saved, err := artifact.SaveToDir(context.Background(), dir)
+
+	assert.NoError(t, err)
+	assert.True(t, saved)
+	data, err := os.ReadFile(filepath.Join(dir, "app.jar"))
+	assert.NoError(t, err)
+	assert.Equal(t, "artifact-bytes", string(data))
+	entries, _ := os.ReadDir(dir)
+	assert.Len(t, entries, 1, "temporary download file must not be left behind")
+}
+
+func TestArtifactSaveNotFoundLeavesNoFile(t *testing.T) {
+	artifact := newArtifactServer(t, "artifact-bytes")
+	artifact.Path = "/missing/app.jar"
+	dir := t.TempDir()
+
+	saved, err := artifact.SaveToDir(context.Background(), dir)
+
+	assert.False(t, saved)
+	assert.EqualError(t, err, "no data received, not saving file")
+	entries, _ := os.ReadDir(dir)
+	assert.Empty(t, entries)
+}
 
 // TestArtifactGetDataSuccess tests successful artifact data retrieval
 func TestArtifactGetDataSuccess(t *testing.T) {
@@ -91,7 +143,7 @@ func TestArtifactGetDataError(t *testing.T) {
 
 func TestArtifactSaveToDirPropagatesSaveError(t *testing.T) {
 	artifact := Artifact{
-		Jenkins: &Jenkins{Requester: &MockRequester{err: assert.AnError}},
+		Jenkins:  &Jenkins{Requester: &MockRequester{err: assert.AnError}},
 		FileName: "app.jar",
 		Path:     "/job/TestJob/123/artifact/target/app.jar",
 	}

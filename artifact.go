@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"path/filepath"
 )
 
 // Represents an Artifact
@@ -49,19 +50,32 @@ func (a Artifact) GetData(ctx context.Context) ([]byte, error) {
 }
 
 // Save artifact to a specific path, using your own filename.
+// The artifact is streamed to disk, so large artifacts are not held in memory.
 func (a Artifact) Save(ctx context.Context, path string) (bool, error) {
-	data, err := a.GetData(ctx)
-
-	if err != nil {
-		return false, errors.New("no data received, not saving file")
-	}
-
-	if _, err = os.Stat(path); err == nil {
+	if _, err := os.Stat(path); err == nil {
 		Warning.Println("Local Copy already exists, Overwriting...")
 	}
 
-	err = os.WriteFile(path, data, 0644)
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
+		return false, err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+
+	response, err := a.Jenkins.Requester.Get(ctx, a.Path, tmp, nil)
+	closeErr := tmp.Close()
+	if err != nil || response == nil || response.StatusCode != 200 {
+		return false, errors.New("no data received, not saving file")
+	}
+	if closeErr != nil {
+		return false, closeErr
+	}
+
+	if err = os.Chmod(tmpName, 0644); err != nil {
+		return false, err
+	}
+	if err = os.Rename(tmpName, path); err != nil {
 		return false, err
 	}
 
