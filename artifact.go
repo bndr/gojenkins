@@ -24,7 +24,7 @@ import (
 	"path/filepath"
 )
 
-// Represents an Artifact
+// Artifact represents a build artifact.
 type Artifact struct {
 	Jenkins  *Jenkins
 	Build    *Build
@@ -32,7 +32,7 @@ type Artifact struct {
 	Path     string
 }
 
-// Get raw byte data of Artifact
+// GetData returns the raw byte data of the Artifact.
 func (a Artifact) GetData(ctx context.Context) ([]byte, error) {
 	var data string
 	response, err := a.Jenkins.Requester.Get(ctx, a.Path, &data, nil)
@@ -86,7 +86,7 @@ func (a Artifact) Save(ctx context.Context, path string) (bool, error) {
 	return true, nil
 }
 
-// Save Artifact to directory using Artifact filename.
+// SaveToDir saves the Artifact to a directory using the Artifact filename.
 func (a Artifact) SaveToDir(ctx context.Context, dir string) (bool, error) {
 	if _, err := os.Stat(dir); err != nil {
 		Error.Printf("can't save artifact: directory %s does not exist", dir)

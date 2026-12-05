@@ -229,7 +229,7 @@ func (j *Job) GetBuildsFields(ctx context.Context, fields []string, custom inter
 	return nil
 }
 
-// Returns All Builds with Number and URL
+// GetAllBuildIds returns all builds with number and URL.
 func (j *Job) GetAllBuildIds(ctx context.Context) ([]JobBuild, error) {
 	var buildsResp struct {
 		Builds []JobBuild `json:"allBuilds"`

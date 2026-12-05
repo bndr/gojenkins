@@ -1,5 +1,6 @@
 package gojenkins
 
+// Build status and result constants, plus the regular expression used to split view URLs.
 const (
 	STATUS_FAIL           = "FAIL"
 	STATUS_ERROR          = "ERROR"

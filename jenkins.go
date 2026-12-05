@@ -27,12 +27,13 @@ import (
 	"time"
 )
 
-// Basic Authentication
+// BasicAuth holds the credentials used for HTTP basic authentication.
 type BasicAuth struct {
 	Username string
 	Password string
 }
 
+// Jenkins is a client for a Jenkins server. Create one with CreateJenkins and call Init.
 type Jenkins struct {
 	Server    string
 	Version   string
@@ -82,7 +83,7 @@ func (j *Jenkins) initLoggers() {
 		log.Ldate|log.Ltime|log.Lshortfile)
 }
 
-// Get Basic Information About Jenkins
+// Info returns basic information about the Jenkins instance.
 func (j *Jenkins) Info(ctx context.Context) (*ExecutorResponse, error) {
 	rsp, err := j.Requester.GetJSON(ctx, "/", j.Raw, nil)
 	if err != nil {
@@ -101,7 +102,7 @@ func (j *Jenkins) SafeRestart(ctx context.Context) error {
 	return err
 }
 
-// Create a new Node
+// CreateNode creates a new node (agent).
 // Can be JNLPLauncher or SSHLauncher
 // Example : jenkins.CreateNode("nodeName", 1, "Description", "/var/lib/jenkins", "jdk8 docker", map[string]string{"method": "JNLPLauncher", "mode": "EXCLUSIVE"})
 // By Default JNLPLauncher is created
@@ -189,13 +190,13 @@ func (j *Jenkins) CreateNode(ctx context.Context, name string, numExecutors int,
 	return nil, errors.New(strconv.Itoa(resp.StatusCode))
 }
 
-// Delete a Jenkins slave node
+// DeleteNode deletes a Jenkins slave node.
 func (j *Jenkins) DeleteNode(ctx context.Context, name string) (bool, error) {
 	node := Node{Jenkins: j, Raw: new(NodeResponse), Base: "/computer/" + name}
 	return node.Delete(ctx)
 }
 
-// Create a new folder
+// CreateFolder creates a new folder.
 // This folder can be nested in other parent folders
 // Example: jenkins.CreateFolder("newFolder", "grandparentFolder", "parentFolder")
 func (j *Jenkins) CreateFolder(ctx context.Context, name string, parents ...string) (*Folder, error) {
@@ -212,7 +213,7 @@ func (j *Jenkins) CreateFolder(ctx context.Context, name string, parents ...stri
 	return folder, nil
 }
 
-// Create a new job in the folder
+// CreateJobInFolder creates a new job in the folder.
 // Example: jenkins.CreateJobInFolder("<config></config>", "newJobName", "myFolder", "parentFolder")
 func (j *Jenkins) CreateJobInFolder(ctx context.Context, config string, jobName string, parentIDs ...string) (*Job, error) {
 	jobObj := Job{Jenkins: j, Raw: new(JobResponse), Base: "/job/" + strings.Join(append(parentIDs, jobName), "/job/")}
@@ -226,7 +227,7 @@ func (j *Jenkins) CreateJobInFolder(ctx context.Context, config string, jobName 
 	return job, nil
 }
 
-// Create a new job from config File
+// CreateJob creates a new job from a config file.
 // Method takes XML string as first parameter, and if the name is not specified in the config file
 // takes name as string as second parameter
 // e.g jenkins.CreateJob("<config></config>","newJobName")
@@ -261,7 +262,7 @@ func (j *Jenkins) RenameJob(ctx context.Context, job string, name string) *Job {
 	return &jobObj
 }
 
-// Create a copy of a job.
+// CopyJob creates a copy of a job.
 // First parameter Name of the job to copy from, Second parameter new job name.
 func (j *Jenkins) CopyJob(ctx context.Context, copyFrom string, newName string) (*Job, error) {
 	job := Job{Jenkins: j, Raw: new(JobResponse), Base: "/job/" + copyFrom}
@@ -272,18 +273,18 @@ func (j *Jenkins) CopyJob(ctx context.Context, copyFrom string, newName string) 
 	return job.Copy(ctx, newName)
 }
 
-// Delete a job.
+// DeleteJob deletes a job.
 func (j *Jenkins) DeleteJob(ctx context.Context, name string) (bool, error) {
 	job := Job{Jenkins: j, Raw: new(JobResponse), Base: "/job/" + name}
 	return job.Delete(ctx)
 }
 
-// Get a job object
+// GetJobObj returns a job object without querying Jenkins.
 func (j *Jenkins) GetJobObj(ctx context.Context, name string) *Job {
 	return &Job{Jenkins: j, Raw: new(JobResponse), Base: "/job/" + name}
 }
 
-// Invoke a job.
+// BuildJob invokes a job.
 // First parameter job name, second parameter is optional Build parameters.
 // Returns queue id
 func (j *Jenkins) BuildJob(ctx context.Context, name string, params map[string]string) (int64, error) {
@@ -291,8 +292,9 @@ func (j *Jenkins) BuildJob(ctx context.Context, name string, params map[string]s
 	return job.InvokeSimple(ctx, params)
 }
 
-// A task in queue will be assigned a build number in a job after a few seconds.
-// this function will return the build object.
+// GetBuildFromQueueID waits until a queued task is assigned a build number (this can
+// take a few seconds) and returns the build object. It returns an error if the queue
+// item is cancelled or disappears, or when ctx is done.
 func (j *Jenkins) GetBuildFromQueueID(ctx context.Context, job *Job, queueid int64) (*Build, error) {
 	task, err := j.GetQueueItem(ctx, queueid)
 	if err != nil {
@@ -424,7 +426,7 @@ func (j *Jenkins) GetAllNodes(ctx context.Context) ([]*Node, error) {
 	return nodes, nil
 }
 
-// Get all builds Numbers and URLS for a specific job.
+// GetAllBuildIds gets all build numbers and URLs for a specific job.
 // There are only build IDs here,
 // To get all the other info of the build use jenkins.GetBuild(job,buildNumber)
 // or job.GetBuild(buildNumber)
@@ -436,7 +438,8 @@ func (j *Jenkins) GetAllBuildIds(ctx context.Context, job string) ([]JobBuild, e
 	return jobObj.GetAllBuildIds(ctx)
 }
 
-// Get Only Array of Job Names, Color, URL
+// GetAllJobNames gets only an array of job names, color and URL of the top-level jobs
+// (folders are returned as entries, not descended into).
 // Does not query each single Job.
 func (j *Jenkins) GetAllJobNames(ctx context.Context) ([]InnerJob, error) {
 	exec := Executor{Raw: new(ExecutorResponse)}
@@ -449,7 +452,7 @@ func (j *Jenkins) GetAllJobNames(ctx context.Context) ([]InnerJob, error) {
 	return exec.Raw.Jobs, nil
 }
 
-// Get All Possible Job Objects.
+// GetAllJobs gets all top-level job objects (folders are not descended into).
 // Each job will be queried.
 func (j *Jenkins) GetAllJobs(ctx context.Context) ([]*Job, error) {
 	exec := Executor{Raw: new(ExecutorResponse)}
@@ -470,7 +473,7 @@ func (j *Jenkins) GetAllJobs(ctx context.Context) ([]*Job, error) {
 	return jobs, nil
 }
 
-// Returns a Queue
+// GetQueue returns the build queue.
 func (j *Jenkins) GetQueue(ctx context.Context) (*Queue, error) {
 	q := &Queue{Jenkins: j, Raw: new(queueResponse), Base: j.GetQueueUrl()}
 	_, err := q.Poll(ctx)
@@ -480,6 +483,7 @@ func (j *Jenkins) GetQueue(ctx context.Context) (*Queue, error) {
 	return q, nil
 }
 
+// GetQueueUrl returns the URL path of the build queue.
 func (j *Jenkins) GetQueueUrl() string {
 	return "/queue"
 }
@@ -501,13 +505,13 @@ func (j *Jenkins) getQueueItemURL(id int64) string {
 	return fmt.Sprintf("/queue/item/%d", id)
 }
 
-// Get Artifact data by Hash
+// GetArtifactData gets artifact data by hash.
 func (j *Jenkins) GetArtifactData(ctx context.Context, id string) (*FingerPrintResponse, error) {
 	fp := FingerPrint{Jenkins: j, Base: "/fingerprint/", Id: id, Raw: new(FingerPrintResponse)}
 	return fp.GetInfo(ctx)
 }
 
-// Returns the list of all plugins installed on the Jenkins server.
+// GetPlugins returns the list of all plugins installed on the Jenkins server.
 // You can supply depth parameter, to limit how much data is returned.
 func (j *Jenkins) GetPlugins(ctx context.Context, depth int) (*Plugins, error) {
 	p := Plugins{Jenkins: j, Raw: new(PluginResponse), Base: "/pluginManager", Depth: depth}
@@ -531,7 +535,7 @@ func (j *Jenkins) UninstallPlugin(ctx context.Context, name string) error {
 	return nil
 }
 
-// Check if the plugin is installed on the server.
+// HasPlugin checks if the plugin is installed on the server.
 // Depth level 1 is used. If you need to go deeper, you can use GetPlugins, and iterate through them.
 func (j *Jenkins) HasPlugin(ctx context.Context, name string) (*Plugin, error) {
 	p, err := j.GetPlugins(ctx, 1)
@@ -556,7 +560,7 @@ func (j *Jenkins) InstallPlugin(ctx context.Context, name string, version string
 	return nil
 }
 
-// Verify FingerPrint
+// ValidateFingerPrint verifies a fingerprint.
 func (j *Jenkins) ValidateFingerPrint(ctx context.Context, id string) (bool, error) {
 	fp := FingerPrint{Jenkins: j, Base: "/fingerprint/", Id: id, Raw: new(FingerPrintResponse)}
 	valid, err := fp.Valid(ctx)
@@ -597,6 +601,7 @@ func (j *Jenkins) GetAllViews(ctx context.Context) ([]*View, error) {
 	return views, nil
 }
 
+// DeleteView deletes the view with the given name.
 func (j *Jenkins) DeleteView(ctx context.Context, name string) error {
 	endpoint := fmt.Sprintf("/view/%s/doDelete", name)
 	r, err := j.Requester.Post(ctx, endpoint, nil, nil, nil)
@@ -611,7 +616,7 @@ func (j *Jenkins) DeleteView(ctx context.Context, name string) error {
 	return errors.New(strconv.Itoa(r.StatusCode))
 }
 
-// Create View
+// CreateView creates a new view.
 // First Parameter - name of the View
 // Second parameter - Type
 // Possible Types:
@@ -656,7 +661,7 @@ func (j *Jenkins) Poll(ctx context.Context) (int, error) {
 	return resp.StatusCode, nil
 }
 
-// Creates a new Jenkins Instance
+// CreateJenkins creates a new Jenkins instance.
 // Optional parameters are: client, username, password or token
 // After creating an instance call init method.
 func CreateJenkins(client *http.Client, base string, auth ...interface{}) *Jenkins {
