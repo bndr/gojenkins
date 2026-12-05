@@ -592,3 +592,21 @@ func TestJenkins_CreateNode_InvalidMode(t *testing.T) {
 	_, err := createNodeMode(t, map[string]string{"mode": "SOMETIMES"})
 	assert.EqualError(t, err, "node mode not supported: SOMETIMES")
 }
+
+func TestJenkins_UninstallPlugin_RequestError(t *testing.T) {
+	jenkins := newMockJenkins()
+	jenkins.Requester.(*MockRequester).err = assert.AnError
+
+	err := jenkins.UninstallPlugin(context.Background(), "git")
+
+	assert.ErrorIs(t, err, assert.AnError)
+}
+
+func TestJenkins_InstallPlugin_RequestError(t *testing.T) {
+	jenkins := newMockJenkins()
+	jenkins.Requester.(*MockRequester).err = assert.AnError
+
+	err := jenkins.InstallPlugin(context.Background(), "git", "5.0")
+
+	assert.ErrorIs(t, err, assert.AnError)
+}
