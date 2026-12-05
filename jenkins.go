@@ -62,7 +62,7 @@ func (j *Jenkins) Init(ctx context.Context) (*Jenkins, error) {
 
 	j.Version = rsp.Header.Get("X-Jenkins")
 	if j.Raw == nil || rsp.StatusCode != http.StatusOK {
-		return nil, errors.New("connection Failed, Please verify that the host and credentials are correct")
+		return nil, fmt.Errorf("connection failed, please verify that the host and credentials are correct (status code %d)", rsp.StatusCode)
 	}
 
 	return j, nil
@@ -300,10 +300,20 @@ func (j *Jenkins) GetBuildFromQueueID(ctx context.Context, job *Job, queueid int
 	}
 	// Jenkins queue API has about 4.7second quiet period
 	for task.Raw.Executable.Number == 0 {
-		time.Sleep(1000 * time.Millisecond)
-		_, err = task.Poll(ctx)
+		if task.Raw.Cancelled {
+			return nil, fmt.Errorf("queue item %d was cancelled", queueid)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(1000 * time.Millisecond):
+		}
+		status, err := task.Poll(ctx)
 		if err != nil {
 			return nil, err
+		}
+		if status != http.StatusOK {
+			return nil, fmt.Errorf("queue item %d is no longer available: status %d", queueid, status)
 		}
 	}
 
@@ -477,9 +487,12 @@ func (j *Jenkins) GetQueueUrl() string {
 // GetQueueItem returns a single queue Task
 func (j *Jenkins) GetQueueItem(ctx context.Context, id int64) (*Task, error) {
 	t := &Task{Raw: new(taskResponse), Jenkins: j, Base: j.getQueueItemURL(id)}
-	_, err := t.Poll(ctx)
+	status, err := t.Poll(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("queue item %d not found: status %d (it may have been cancelled or expired)", id, status)
 	}
 	return t, nil
 }
