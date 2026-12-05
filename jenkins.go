@@ -17,6 +17,7 @@ package gojenkins
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -469,6 +470,74 @@ func (j *Jenkins) GetAllJobs(ctx context.Context) ([]*Job, error) {
 			return nil, err
 		}
 		jobs[i] = ji
+	}
+	return jobs, nil
+}
+
+// jobTreeNode is a job as returned by a tree query. Jobs is non-nil (possibly empty) only for
+// containers such as folders and multibranch projects.
+type jobTreeNode struct {
+	InnerJob
+	Jobs []json.RawMessage `json:"jobs"`
+}
+
+// GetAllJobNamesRecursive returns name, color and URL of every job on the server, descending into
+// folders and multibranch projects. Only the jobs themselves are returned, not the containers
+// holding them; use InnerJob.FullName to tell them apart. It issues one request per container
+// and does not query each single Job.
+func (j *Jenkins) GetAllJobNamesRecursive(ctx context.Context) ([]InnerJob, error) {
+	var all []InnerJob
+	if err := j.collectJobs(ctx, "", "", &all); err != nil {
+		return nil, err
+	}
+	return all, nil
+}
+
+func (j *Jenkins) collectJobs(ctx context.Context, base string, parentFullName string, all *[]InnerJob) error {
+	var resp struct {
+		Jobs []jobTreeNode `json:"jobs"`
+	}
+	endpoint := base
+	if endpoint == "" {
+		endpoint = "/"
+	}
+	_, err := j.Requester.GetJSON(ctx, endpoint, &resp, map[string]string{"tree": "jobs[name,url,color,_class,jobs[name]]"})
+	if err != nil {
+		return err
+	}
+	for _, item := range resp.Jobs {
+		fullName := item.Name
+		if parentFullName != "" {
+			fullName = parentFullName + "/" + item.Name
+		}
+		if item.Jobs == nil {
+			job := item.InnerJob
+			job.FullName = fullName
+			*all = append(*all, job)
+			continue
+		}
+		if err := j.collectJobs(ctx, base+"/job/"+item.Name, fullName, all); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// GetAllJobsRecursive returns all jobs on the server, descending into folders and multibranch
+// projects (see GetAllJobNamesRecursive). Each job will be queried.
+func (j *Jenkins) GetAllJobsRecursive(ctx context.Context) ([]*Job, error) {
+	names, err := j.GetAllJobNamesRecursive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	jobs := make([]*Job, len(names))
+	for i, n := range names {
+		path := strings.Split(n.FullName, "/")
+		job, err := j.GetJob(ctx, path[len(path)-1], path[:len(path)-1]...)
+		if err != nil {
+			return nil, err
+		}
+		jobs[i] = job
 	}
 	return jobs, nil
 }

@@ -45,6 +45,9 @@ type InnerJob struct {
 	Name  string `json:"name"`
 	Url   string `json:"url"`
 	Color string `json:"color"`
+	// FullName is the path of the job from the Jenkins root, e.g. "folder/subfolder/job".
+	// It is only populated by Jenkins.GetAllJobNamesRecursive.
+	FullName string `json:"-"`
 }
 
 // ParameterDefinition represents a build parameter definition for a parameterized job.

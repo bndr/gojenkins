@@ -690,3 +690,74 @@ func TestJenkins_GetBuildFromQueueID_ItemGoneWhileWaiting(t *testing.T) {
 	assert.Nil(t, build)
 	assert.ErrorContains(t, err, "no longer available")
 }
+
+func jobTreeRequester(t *testing.T, calls *[]string) *MockRequester {
+	tree := map[string]string{
+		"/":                 `{"jobs":[{"name":"root-job","url":"http://j/job/root-job/","_class":"hudson.model.FreeStyleProject"},{"name":"team","_class":"folder","jobs":[{"name":"x"}]},{"name":"empty","_class":"folder","jobs":[]},{"name":"mb","_class":"multibranch","jobs":[{"name":"main"}]}]}`,
+		"/job/team":         `{"jobs":[{"name":"build","_class":"hudson.model.FreeStyleProject"},{"name":"sub","_class":"folder","jobs":[{"name":"deep"}]}]}`,
+		"/job/team/job/sub": `{"jobs":[{"name":"deep","_class":"hudson.model.FreeStyleProject"}]}`,
+		"/job/empty":        `{"jobs":[]}`,
+		"/job/mb":           `{"jobs":[{"name":"main","_class":"workflow-job"}]}`,
+	}
+	return &MockRequester{
+		GetJSONFunc: func(ctx context.Context, endpoint string, response interface{}, query map[string]string) (*http.Response, error) {
+			*calls = append(*calls, endpoint)
+			body, ok := tree[endpoint]
+			if !ok {
+				return &http.Response{StatusCode: http.StatusNotFound}, nil
+			}
+			assert.Contains(t, query["tree"], "jobs[name")
+			assert.NoError(t, json.Unmarshal([]byte(body), response))
+			return &http.Response{StatusCode: http.StatusOK}, nil
+		},
+	}
+}
+
+func TestJenkins_GetAllJobNamesRecursive(t *testing.T) {
+	var calls []string
+	jenkins := &Jenkins{Requester: jobTreeRequester(t, &calls)}
+
+	jobs, err := jenkins.GetAllJobNamesRecursive(context.Background())
+
+	assert.NoError(t, err)
+	var fullNames []string
+	for _, job := range jobs {
+		fullNames = append(fullNames, job.FullName)
+	}
+	assert.ElementsMatch(t, []string{"root-job", "team/build", "team/sub/deep", "mb/main"}, fullNames)
+	assert.ElementsMatch(t, []string{"/", "/job/team", "/job/team/job/sub", "/job/empty", "/job/mb"}, calls)
+}
+
+func TestJenkins_GetAllJobNamesRecursive_PropagatesError(t *testing.T) {
+	jenkins := &Jenkins{Requester: &MockRequester{err: assert.AnError}}
+
+	jobs, err := jenkins.GetAllJobNamesRecursive(context.Background())
+
+	assert.Nil(t, jobs)
+	assert.ErrorIs(t, err, assert.AnError)
+}
+
+func TestJenkins_GetAllJobsRecursive(t *testing.T) {
+	var polled []string
+	jenkins := &Jenkins{Requester: &MockRequester{
+		GetJSONFunc: func(ctx context.Context, endpoint string, response interface{}, query map[string]string) (*http.Response, error) {
+			if query["tree"] != "" {
+				body := `{"jobs":[{"name":"root-job"},{"name":"team","jobs":[{"name":"x"}]}]}`
+				if endpoint == "/job/team" {
+					body = `{"jobs":[{"name":"build"}]}`
+				}
+				assert.NoError(t, json.Unmarshal([]byte(body), response))
+			} else {
+				polled = append(polled, endpoint)
+			}
+			return &http.Response{StatusCode: http.StatusOK}, nil
+		},
+	}}
+
+	jobs, err := jenkins.GetAllJobsRecursive(context.Background())
+
+	assert.NoError(t, err)
+	assert.Len(t, jobs, 2)
+	assert.ElementsMatch(t, []string{"/job/root-job", "/job/team/job/build"}, polled)
+	assert.Equal(t, "/job/team/job/build", jobs[1].Base)
+}
