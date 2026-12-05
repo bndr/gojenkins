@@ -297,6 +297,64 @@ if err != nil {
 }
 ```
 
+## FAQ
+
+**Which version should I use?** Always the latest release (`go get github.com/bndr/gojenkins@latest`). Since v1.1.0 every API call takes a `context.Context` as its first argument; adding `ctx` to your calls is the only change needed when upgrading from v1.0.x.
+
+**How do I get a job inside a folder or a multibranch pipeline?** Pass the parents as extra arguments to `GetJob`; do not put slashes in the job name.
+
+```go
+job, err := jenkins.GetJob(ctx, "child", "folder", "subfolder")  // /job/folder/job/subfolder/job/child
+branch, err := jenkins.GetJob(ctx, "main", "my-multibranch")     // a branch of a multibranch pipeline
+```
+
+**How do I trigger a build and get its build number?** Triggering returns a queue item ID, not a build number. Resolve it with `GetBuildFromQueueID`, which polls until the build starts; use a context with a timeout.
+
+```go
+job, err := jenkins.GetJob(ctx, "my-job")
+queueID, err := job.InvokeSimple(ctx, map[string]string{"PARAM": "value"})
+build, err := jenkins.GetBuildFromQueueID(ctx, job, queueID)
+fmt.Println(build.GetBuildNumber())
+```
+
+Jenkins merges identical queued requests (same job and parameters), so two quick `InvokeSimple` calls can return the same queue ID. `Job.Invoke` additionally refuses to trigger while the job is already queued.
+
+**How do I pass file parameters?** Use `Job.Invoke(ctx, files, skipIfRunning, params, cause, securityToken)`.
+
+**How do I scan a multibranch pipeline?** Trigger the multibranch job itself: `jenkins.GetJob(ctx, "my-multibranch")` then `job.InvokeSimple(ctx, nil)`.
+
+**How do I stop or re-run a build?**
+
+```go
+build, err := job.GetLastBuild(ctx)
+stopped, err := build.Stop(ctx)
+
+// re-run with the same parameters
+params := map[string]string{}
+for _, p := range build.GetParameters() {
+  params[p.Name] = fmt.Sprint(p.Value)
+}
+queueID, err := job.InvokeSimple(ctx, params)
+```
+
+**How do I use a self-signed certificate, a proxy or a timeout?** Pass your own `*http.Client` to `CreateJenkins`.
+
+```go
+client := &http.Client{
+  Timeout:   30 * time.Second,
+  Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}, // or set RootCAs
+}
+jenkins := gojenkins.CreateJenkins(client, "https://jenkins.example.com", "user", "api-token")
+```
+
+**Which credentials should I use?** A username and an [API token](https://www.jenkins.io/doc/book/system-administration/authenticating-scripted-clients/) in place of the password. The library fetches a CSRF crumb automatically.
+
+**Non-ASCII characters in job configs?** XML is sent as UTF-8; make sure the config string you pass is valid UTF-8.
+
+**Can I create credential domains, nodes with credentials, or set permissions/roles?** Not yet. `CredentialsManager` works inside an existing domain, and credentials referenced by a node must already exist in Jenkins. Contributions are welcome.
+
+For anything else, please search the existing issues first.
+
 ## Testing
 
     go test
