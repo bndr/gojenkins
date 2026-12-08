@@ -293,6 +293,14 @@ func (j *Jenkins) BuildJob(ctx context.Context, name string, params map[string]s
 	return job.InvokeSimple(ctx, params)
 }
 
+// BuildJobInFolder invokes a job located in (nested) folders.
+// First parameter job name, second parameter is optional Build parameters and the last parameters are the folder names.
+// Returns queue id
+func (j *Jenkins) BuildJobInFolder(ctx context.Context, name string, params map[string]string, parentIDs ...string) (int64, error) {
+	job := Job{Jenkins: j, Raw: new(JobResponse), Base: "/job/" + strings.Join(append(parentIDs, name), "/job/")}
+	return job.InvokeSimple(ctx, params)
+}
+
 // GetBuildFromQueueID waits until a queued task is assigned a build number (this can
 // take a few seconds) and returns the build object. It returns an error if the queue
 // item is cancelled or disappears, or when ctx is done.
