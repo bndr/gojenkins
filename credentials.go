@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/http"
+	"sort"
 )
 
 // CredentialsManager is utility to control credential plugin
@@ -15,7 +16,10 @@ type CredentialsManager struct {
 }
 
 const baseFolderPrefix = "/job/%s"
-const baseCredentialsURL = "%s/credentials/store/%s/domain/%s/"
+const baseCredentialsStoreURL = "%s/credentials/store/%s/"
+const baseCredentialsURL = baseCredentialsStoreURL + "domain/%s/"
+const domainsURL = baseCredentialsStoreURL + "api/json"
+const createDomainURL = baseCredentialsStoreURL + "createDomain"
 const createCredentialsURL = baseCredentialsURL + "createCredentials"
 const deleteCredentialURL = baseCredentialsURL + "credential/%s/doDelete"
 const configCredentialURL = baseCredentialsURL + "credential/%s/config.xml"
@@ -34,6 +38,17 @@ type credentialID struct {
 
 type credentialIDs struct {
 	Credentials []credentialID `json:"credentials"`
+}
+
+type credentialDomainsResponse struct {
+	Domains map[string]interface{} `json:"domains"`
+}
+
+// CredentialsDomain represents a domain in which credentials can be stored.
+type CredentialsDomain struct {
+	XMLName     xml.Name `xml:"com.cloudbees.plugins.credentials.domains.Domain"`
+	Name        string   `xml:"name"`
+	Description string   `xml:"description,omitempty"`
 }
 
 // UsernameCredentials struct representing credential for storing username-password pair
@@ -117,6 +132,31 @@ func (cm CredentialsManager) fillURL(url string, params ...interface{}) string {
 		args = []interface{}{"", "system"}
 	}
 	return fmt.Sprintf(url, append(args, params...)...)
+}
+
+// ListDomains returns the names of all credential domains in the system or folder store.
+func (cm CredentialsManager) ListDomains(ctx context.Context) ([]string, error) {
+	response := credentialDomainsResponse{}
+	if err := cm.handleResponse(cm.J.Requester.Get(ctx, cm.fillURL(domainsURL), &response, map[string]string{})); err != nil {
+		return nil, err
+	}
+
+	domains := make([]string, 0, len(response.Domains))
+	for name := range response.Domains {
+		domains = append(domains, name)
+	}
+	sort.Strings(domains)
+	return domains, nil
+}
+
+// CreateDomain creates a credential domain in the system or folder store.
+func (cm CredentialsManager) CreateDomain(ctx context.Context, domain CredentialsDomain) error {
+	payload, err := xml.Marshal(domain)
+	if err != nil {
+		return err
+	}
+
+	return cm.handleResponse(cm.J.Requester.PostXML(ctx, cm.fillURL(createDomainURL), string(payload), cm.J.Raw, map[string]string{}))
 }
 
 // List returns the IDs of all credentials stored in the specified domain.
