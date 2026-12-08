@@ -140,6 +140,9 @@ func jsonResponseTarget(responseStruct interface{}) interface{} {
 	if responseStruct == nil {
 		return nil
 	}
+	if _, ok := responseStruct.(*string); ok {
+		return responseStruct
+	}
 	return &responseStruct
 }
 
