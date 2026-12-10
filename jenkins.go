@@ -99,7 +99,7 @@ func (j *Jenkins) Info(ctx context.Context) (*ExecutorResponse, error) {
 
 // SafeRestart jenkins, restart will be done when there are no jobs running
 func (j *Jenkins) SafeRestart(ctx context.Context) error {
-	_, err := j.Requester.Post(ctx, "/safeRestart", strings.NewReader(""), struct{}{}, map[string]string{})
+	_, err := j.Requester.Post(ctx, "/safeRestart", strings.NewReader(""), nil, map[string]string{})
 	return err
 }
 
@@ -602,7 +602,7 @@ func (j *Jenkins) GetPlugins(ctx context.Context, depth int) (*Plugins, error) {
 // UninstallPlugin plugin otherwise returns error
 func (j *Jenkins) UninstallPlugin(ctx context.Context, name string) error {
 	url := fmt.Sprintf("/pluginManager/plugin/%s/doUninstall", name)
-	resp, err := j.Requester.Post(ctx, url, strings.NewReader(""), struct{}{}, map[string]string{})
+	resp, err := j.Requester.Post(ctx, url, strings.NewReader(""), nil, map[string]string{})
 	if err != nil {
 		return err
 	}
@@ -626,7 +626,7 @@ func (j *Jenkins) HasPlugin(ctx context.Context, name string) (*Plugin, error) {
 // InstallPlugin with given version and name
 func (j *Jenkins) InstallPlugin(ctx context.Context, name string, version string) error {
 	xml := fmt.Sprintf(`<jenkins><install plugin="%s@%s" /></jenkins>`, name, version)
-	resp, err := j.Requester.PostXML(ctx, "/pluginManager/installNecessaryPlugins", xml, j.Raw, map[string]string{})
+	resp, err := j.Requester.PostXML(ctx, "/pluginManager/installNecessaryPlugins", xml, nil, map[string]string{})
 	if err != nil {
 		return err
 	}
@@ -706,7 +706,6 @@ func (j *Jenkins) DeleteView(ctx context.Context, name string) error {
 //
 // Example: jenkins.CreateView("newView",gojenkins.LIST_VIEW)
 func (j *Jenkins) CreateView(ctx context.Context, name string, viewType string) (*View, error) {
-	view := &View{Raw: new(ViewResponse)}
 	endpoint := "/createView"
 	data := map[string]string{
 		"name":   name,
@@ -717,7 +716,7 @@ func (j *Jenkins) CreateView(ctx context.Context, name string, viewType string) 
 			"mode": viewType,
 		}),
 	}
-	r, err := j.Requester.Post(ctx, endpoint, nil, view.Raw, data)
+	r, err := j.Requester.Post(ctx, endpoint, nil, nil, data)
 
 	if err != nil {
 		return nil, err

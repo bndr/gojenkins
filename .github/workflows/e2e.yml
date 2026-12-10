@@ -1,0 +1,77 @@
+name: E2E
+
+# Runs the public API against a real Jenkins in Docker (see e2e/).
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - '**.go'
+      - 'go.mod'
+      - 'e2e/**'
+      - '.github/workflows/e2e.yml'
+  push:
+    branches: [master]
+  schedule:
+    # Weekly, to catch breakage from new Jenkins releases and plugins.
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: E2E (Jenkins ${{ matrix.jenkins }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # The weekly release line may break before we have caught up with it; it must not block PRs.
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - jenkins: lts-jdk17
+            experimental: false
+          - jenkins: jdk17
+            experimental: true
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: true
+
+      - name: Build Jenkins image
+        run: docker build -t gojenkins-e2e --build-arg JENKINS_TAG=${{ matrix.jenkins }} e2e/jenkins
+
+      - name: Start Jenkins
+        run: docker run -d --name jenkins -p 8080:8080 gojenkins-e2e
+
+      - name: Wait for Jenkins
+        run: |
+          for i in $(seq 1 90); do
+            if curl -fsS -u admin:admin http://localhost:8080/api/json >/dev/null 2>&1; then
+              echo "Jenkins is ready"; exit 0
+            fi
+            sleep 2
+          done
+          echo "Jenkins did not become ready"; docker logs jenkins | tail -100; exit 1
+
+      - name: Run e2e tests
+        env:
+          JENKINS_URL: http://localhost:8080
+          JENKINS_USER: admin
+          JENKINS_PASSWORD: admin
+        run: go test -tags e2e -count=1 -v -timeout 15m ./e2e/...
+
+      - name: Jenkins logs
+        if: failure()
+        run: docker logs jenkins
