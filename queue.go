@@ -17,6 +17,7 @@ package gojenkins
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strconv"
 )
 
@@ -112,11 +113,12 @@ func (t *Task) Cancel(ctx context.Context) (bool, error) {
 	qr := map[string]string{
 		"id": strconv.FormatInt(t.Raw.ID, 10),
 	}
-	response, err := t.Jenkins.Requester.Post(ctx, t.Jenkins.GetQueueUrl()+"/cancelItem", nil, t.Raw, qr)
+	response, err := t.Jenkins.Requester.Post(ctx, t.Jenkins.GetQueueUrl()+"/cancelItem", nil, nil, qr)
 	if err != nil {
 		return false, err
 	}
-	return response.StatusCode == 200, nil
+	// Jenkins answers a successful cancellation with 204 No Content (older versions redirect).
+	return response.StatusCode == http.StatusOK || response.StatusCode == http.StatusNoContent, nil
 }
 
 // GetJob returns the job associated with this task.

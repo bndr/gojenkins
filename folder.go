@@ -64,7 +64,7 @@ func (f *Folder) Create(ctx context.Context, name string) (*Folder, error) {
 		}),
 	}
 	folder := &Folder{Jenkins: f.Jenkins, Raw: new(FolderResponse), Base: f.childBase(name)}
-	r, err := f.Jenkins.Requester.Post(ctx, f.Base+"/createItem", nil, folder.Raw, data)
+	r, err := f.Jenkins.Requester.Post(ctx, f.Base+"/createItem", nil, nil, data)
 	if err != nil {
 		return nil, err
 	}

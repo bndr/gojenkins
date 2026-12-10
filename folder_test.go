@@ -81,7 +81,7 @@ func TestFolder_Create_Success(t *testing.T) {
 	var pollEndpoint string
 	requester.PostFunc = func(ctx context.Context, endpoint string, payload io.Reader, response interface{}, query map[string]string) (*http.Response, error) {
 		postEndpoint = endpoint
-		assert.IsType(t, &FolderResponse{}, response)
+		assert.Nil(t, response, "createItem answers with an HTML redirect, so no response may be decoded")
 		assert.Equal(t, "child-folder", query["name"])
 		return &http.Response{StatusCode: 200}, nil
 	}
