@@ -27,3 +27,4 @@ _testmain.go
 
 gojenkins
 go-jenkins
+e2e/jenkins.log

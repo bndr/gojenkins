@@ -156,7 +156,7 @@ func (cm CredentialsManager) CreateDomain(ctx context.Context, domain Credential
 		return err
 	}
 
-	return cm.handleResponse(cm.J.Requester.PostXML(ctx, cm.fillURL(createDomainURL), string(payload), cm.J.Raw, map[string]string{}))
+	return cm.handleResponse(cm.J.Requester.PostXML(ctx, cm.fillURL(createDomainURL), string(payload), nil, map[string]string{}))
 }
 
 // List returns the IDs of all credentials stored in the specified domain.
@@ -196,7 +196,7 @@ func (cm CredentialsManager) Add(ctx context.Context, domain string, creds inter
 
 // Delete removes a credential from the specified domain.
 func (cm CredentialsManager) Delete(ctx context.Context, domain string, id string) error {
-	return cm.handleResponse(cm.J.Requester.Post(ctx, cm.fillURL(deleteCredentialURL, domain, id), nil, cm.J.Raw, map[string]string{}))
+	return cm.handleResponse(cm.J.Requester.Post(ctx, cm.fillURL(deleteCredentialURL, domain, id), nil, nil, map[string]string{}))
 }
 
 // Update modifies an existing credential in the specified domain.
@@ -211,7 +211,7 @@ func (cm CredentialsManager) postCredsXML(ctx context.Context, url string, creds
 		return err
 	}
 
-	return cm.handleResponse(cm.J.Requester.PostXML(ctx, url, string(payload), cm.J.Raw, map[string]string{}))
+	return cm.handleResponse(cm.J.Requester.PostXML(ctx, url, string(payload), nil, map[string]string{}))
 }
 
 func (cm CredentialsManager) handleResponse(resp *http.Response, err error) error {

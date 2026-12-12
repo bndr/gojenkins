@@ -1,0 +1,8 @@
+cloudbees-folder
+configuration-as-code
+credentials
+plain-credentials
+ssh-credentials
+ssh-slaves
+workflow-aggregator
+pipeline-stage-view
