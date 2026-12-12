@@ -12,7 +12,7 @@ export JENKINS_PASSWORD="${JENKINS_PASSWORD:-admin}"
 
 docker build -t "$name:$tag" --build-arg "JENKINS_TAG=$tag" e2e/jenkins
 docker rm -f "$name" >/dev/null 2>&1 || true
-docker run -d --name "$name" -p 8080:8080 "$name:$tag" >/dev/null
+docker run -d --restart always --name "$name" -p 8080:8080 "$name:$tag" >/dev/null
 trap 'docker logs "$name" >e2e/jenkins.log 2>&1 || true; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 
 echo "waiting for Jenkins..."

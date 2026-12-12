@@ -53,7 +53,8 @@ jobs:
         run: docker build -t gojenkins-e2e --build-arg JENKINS_TAG=${{ matrix.jenkins }} e2e/jenkins
 
       - name: Start Jenkins
-        run: docker run -d --name jenkins -p 8080:8080 gojenkins-e2e
+        # --restart: the container exits when Jenkins stops for a safe restart; Docker brings it back.
+        run: docker run -d --restart always --name jenkins -p 8080:8080 gojenkins-e2e
 
       - name: Wait for Jenkins
         run: |
