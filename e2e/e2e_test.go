@@ -283,6 +283,12 @@ func TestCredentialsAndDomains(t *testing.T) {
 	require.NoError(t, cm.GetSingle(ctx, "_", id, &fetched))
 	assert.Equal(t, "user", fetched.Username)
 
+	updated := cred
+	updated.Description = "updated by e2e"
+	require.NoError(t, cm.Update(ctx, "_", id, updated))
+	require.NoError(t, cm.GetSingle(ctx, "_", id, &fetched))
+	assert.Equal(t, "updated by e2e", fetched.Description)
+
 	require.NoError(t, cm.Delete(ctx, "_", id))
 	ids, err = cm.List(ctx, "_")
 	require.NoError(t, err)
@@ -339,4 +345,46 @@ func TestUsers(t *testing.T) {
 	got, err := j.GetUser(ctx, userName)
 	require.NoError(t, err)
 	assert.Equal(t, userName, got.UserName)
+}
+
+// waitForPlugin polls until check accepts the state of the named plugin (nil if not installed).
+func waitForPlugin(t *testing.T, ctx context.Context, j *gojenkins.Jenkins, name string, check func(*gojenkins.Plugin) bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for time.Now().Before(deadline) {
+		// Errors are expected while Jenkins restarts.
+		if plugin, err := j.HasPlugin(ctx, name); err == nil && check(plugin) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for plugin %s", name)
+		case <-time.After(2 * time.Second):
+		}
+	}
+	t.Fatalf("plugin %s did not reach the expected state", name)
+}
+
+const e2ePlugin = "timestamper"
+
+func TestPluginInstallAndUninstall(t *testing.T) {
+	ctx, j := newClient(t)
+
+	require.NoError(t, j.InstallPlugin(ctx, e2ePlugin, "latest"))
+	waitForPlugin(t, ctx, j, e2ePlugin, func(p *gojenkins.Plugin) bool { return p != nil && p.Active })
+
+	require.NoError(t, j.UninstallPlugin(ctx, e2ePlugin))
+	waitForPlugin(t, ctx, j, e2ePlugin, func(p *gojenkins.Plugin) bool { return p != nil && p.Deleted })
+}
+
+// TestZSafeRestart must stay the last test: it restarts Jenkins, which also applies the plugin
+// uninstall scheduled by TestPluginInstallAndUninstall, proving the restart really happened.
+func TestZSafeRestart(t *testing.T) {
+	ctx, j := newClient(t)
+
+	require.NoError(t, j.SafeRestart(ctx))
+	waitForPlugin(t, ctx, j, e2ePlugin, func(p *gojenkins.Plugin) bool { return p == nil })
+
+	_, err := j.Init(ctx)
+	require.NoError(t, err, "Jenkins must be back after the restart")
 }
