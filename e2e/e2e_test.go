@@ -476,6 +476,46 @@ func TestExecuteScript(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+func TestCopyJobWithFolderPaths(t *testing.T) {
+	ctx, j := newClient(t)
+	src := uniqueName("e2e-copy-src")
+	dst := uniqueName("e2e-copy-dst")
+	for _, f := range []string{src, dst} {
+		_, err := j.CreateFolder(ctx, f)
+		require.NoError(t, err)
+		f := f
+		t.Cleanup(func() { _, _ = j.DeleteJob(context.Background(), f) })
+	}
+	_, err := j.CreateJobInFolder(ctx, freestyleConfig("copy me", "true"), "original", src)
+	require.NoError(t, err)
+
+	// Folder to a different folder.
+	copied, err := j.CopyJob(ctx, src+"/original", dst+"/copied")
+	require.NoError(t, err)
+	assert.Equal(t, "copied", copied.GetName())
+	got, err := j.GetJob(ctx, "copied", dst)
+	require.NoError(t, err)
+	assert.Equal(t, "copy me", got.GetDescription())
+
+	// Folder to the root.
+	rootCopy := uniqueName("e2e-copy-root")
+	t.Cleanup(func() { _, _ = j.DeleteJob(context.Background(), rootCopy) })
+	_, err = j.CopyJob(ctx, src+"/original", rootCopy)
+	require.NoError(t, err)
+	_, err = j.GetJob(ctx, rootCopy)
+	assert.NoError(t, err)
+
+	// Root to a folder.
+	rootJob := uniqueName("e2e-copy-rootjob")
+	_, err = j.CreateJob(ctx, freestyleConfig("root job", "true"), rootJob)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = j.DeleteJob(context.Background(), rootJob) })
+	_, err = j.CopyJob(ctx, rootJob, src+"/from-root")
+	require.NoError(t, err)
+	_, err = j.GetJob(ctx, "from-root", src)
+	assert.NoError(t, err)
+}
+
 // TestZSafeRestart must stay the last test: it restarts Jenkins, which also applies the plugin
 // uninstall scheduled by TestPluginInstallAndUninstall, proving the restart really happened.
 func TestZSafeRestart(t *testing.T) {
