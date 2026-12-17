@@ -377,6 +377,84 @@ func TestPluginInstallAndUninstall(t *testing.T) {
 	waitForPlugin(t, ctx, j, e2ePlugin, func(p *gojenkins.Plugin) bool { return p != nil && p.Deleted })
 }
 
+// startInputPipeline starts a pipeline paused at an input step and waits until Jenkins reports it.
+func startInputPipeline(t *testing.T, ctx context.Context, j *gojenkins.Jenkins, name string) (*gojenkins.Job, *gojenkins.Build, *gojenkins.PipelineRun) {
+	t.Helper()
+	job, err := j.CreateJob(ctx, pipelineConfig(`node { input message: 'Continue?' }; echo 'after input'`), name)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = j.DeleteJob(context.Background(), name) })
+
+	queueID, err := j.BuildJob(ctx, name, nil)
+	require.NoError(t, err)
+	build, err := j.GetBuildFromQueueID(ctx, job, queueID)
+	require.NoError(t, err)
+
+	for {
+		runs, err := job.GetPipelineRuns(ctx)
+		require.NoError(t, err)
+		if len(runs) > 0 {
+			actions, err := runs[0].GetPendingInputActions(ctx)
+			require.NoError(t, err)
+			if len(actions) > 0 {
+				assert.Equal(t, "Continue?", actions[0].Message)
+				return job, build, &runs[0]
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for the pending input action")
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func waitUntilFinished(t *testing.T, ctx context.Context, build *gojenkins.Build) {
+	t.Helper()
+	for build.IsRunning(ctx) {
+		select {
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for build to finish")
+		case <-time.After(time.Second):
+		}
+	}
+	_, err := build.Poll(ctx)
+	require.NoError(t, err)
+}
+
+func TestPipelineInputProceed(t *testing.T) {
+	ctx, j := newClient(t)
+	_, build, run := startInputPipeline(t, ctx, j, uniqueName("e2e-input-proceed"))
+
+	ok, err := run.ProceedInput(ctx)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	waitUntilFinished(t, ctx, build)
+	assert.Equal(t, "SUCCESS", build.GetResult())
+	assert.Contains(t, build.GetConsoleOutput(ctx), "after input")
+
+	// Nothing is pending any more: must report that instead of failing.
+	ok, err = run.ProceedInput(ctx)
+	assert.NoError(t, err)
+	assert.False(t, ok)
+}
+
+func TestPipelineInputAbort(t *testing.T) {
+	ctx, j := newClient(t)
+	_, build, run := startInputPipeline(t, ctx, j, uniqueName("e2e-input-abort"))
+
+	ok, err := run.AbortInput(ctx)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	waitUntilFinished(t, ctx, build)
+	assert.Equal(t, "ABORTED", build.GetResult())
+
+	ok, err = run.AbortInput(ctx)
+	assert.NoError(t, err)
+	assert.False(t, ok)
+}
+
 // TestZSafeRestart must stay the last test: it restarts Jenkins, which also applies the plugin
 // uninstall scheduled by TestPluginInstallAndUninstall, proving the restart really happened.
 func TestZSafeRestart(t *testing.T) {
