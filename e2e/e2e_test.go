@@ -455,6 +455,27 @@ func TestPipelineInputAbort(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestExecuteScript(t *testing.T) {
+	ctx, j := newClient(t)
+
+	output, err := j.ExecuteScript(ctx, `println("hello " + (1 + 2))`)
+	require.NoError(t, err)
+	assert.Equal(t, "hello 3", strings.TrimSpace(output))
+
+	// Non-ASCII and form-special characters must survive the form encoding.
+	output, err = j.ExecuteScript(ctx, `println("a&b=c+d Olá 中文")`)
+	require.NoError(t, err)
+	assert.Equal(t, "a&b=c+d Olá 中文", strings.TrimSpace(output))
+
+	// The script console can change server state, e.g. create a job.
+	name := uniqueName("e2e-groovy")
+	t.Cleanup(func() { _, _ = j.DeleteJob(context.Background(), name) })
+	_, err = j.ExecuteScript(ctx, fmt.Sprintf(`Jenkins.instance.createProject(hudson.model.FreeStyleProject, %q)`, name))
+	require.NoError(t, err)
+	_, err = j.GetJob(ctx, name)
+	assert.NoError(t, err)
+}
+
 // TestZSafeRestart must stay the last test: it restarts Jenkins, which also applies the plugin
 // uninstall scheduled by TestPluginInstallAndUninstall, proving the restart really happened.
 func TestZSafeRestart(t *testing.T) {
