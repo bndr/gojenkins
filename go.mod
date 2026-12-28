@@ -1,10 +1,10 @@
 module github.com/bndr/gojenkins
 
-go 1.21
+go 1.26.0
 
 require (
 	github.com/stretchr/testify v1.11.1
-	golang.org/x/net v0.25.0
+	golang.org/x/net v0.64.0
 )
 
 require (
